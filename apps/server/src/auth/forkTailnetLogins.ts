@@ -2,7 +2,7 @@
 // Browsers cap the cookie (Chrome: 400 days), so a browser pairs again after that.
 // Used by EnvironmentAuth.ts; SessionStore.renew never shrinks the longer expiry. Keep on merges.
 import * as NodeNet from "node:net";
-import { Duration } from "effect";
+import * as Duration from "effect/Duration";
 
 export const FORK_TAILNET_LOGIN_LIFETIME = Duration.days(36500);
 
