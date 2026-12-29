@@ -88,6 +88,22 @@ export const renderCliShim = (input: {
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
   return [
     ...header,
+    // Reuse the running app's mount when it belongs to this AppImage, avoiding a new FUSE mount.
+    `exe_name=${shellWord(target.executableName)}`,
+    'runtime="$T3CODE_HOME/userdata/server-runtime.json"',
+    'if [ -r "$runtime" ]; then',
+    `  pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' "$runtime" 2>/dev/null | head -n 1)`,
+    '  if [ -n "$pid" ] && [ "$(stat -c %u "/proc/$pid" 2>/dev/null)" = "$(id -u)" ]; then',
+    '    exe=$(readlink "/proc/$pid/exe" 2>/dev/null)',
+    '    if [ "${exe##*/}" = "$exe_name" ] && tr \'\\0\' \'\\n\' < "/proc/$pid/environ" 2>/dev/null | grep -Fqx "APPIMAGE=$app"; then',
+    '      live_mount="/proc/$pid/root${exe%/*}"',
+    '      if [ -x "$live_mount/$exe_name" ] && [ -e "$live_mount/resources/app.asar" ]; then',
+    '        export APPIMAGE="$app"',
+    `        exec ${run("$live_mount")}`,
+    "      fi",
+    "    fi",
+    "  fi",
+    "fi",
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the

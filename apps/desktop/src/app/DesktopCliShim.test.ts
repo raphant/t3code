@@ -89,6 +89,50 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
+  it.skipIf(!NodeFS.existsSync("/proc/self/exe"))(
+    "reuses the running AppImage mount without invoking --appimage-mount",
+    () => {
+      const root = tempRoot();
+      const liveMount = NodePath.join(root, "live-mount");
+      const exePath = NodePath.join(liveMount, "t3code");
+      NodeFS.mkdirSync(
+        NodePath.join(liveMount, "resources", "app.asar", "apps", "server", "dist"),
+        {
+          recursive: true,
+        },
+      );
+      // Copy /bin/sh as a real ELF executable so /proc/<pid>/exe resolves to liveMount/t3code.
+      NodeFS.copyFileSync(NodeFS.realpathSync("/bin/sh"), exePath);
+      NodeFS.chmodSync(exePath, 0o755);
+      NodeFS.writeFileSync(
+        NodePath.join(liveMount, "resources", "app.asar", "apps", "server", "dist", "bin.mjs"),
+        'echo "reused appimage=$APPIMAGE args=$*"\nexit 7\n',
+        { mode: 0o755 },
+      );
+      const appImage = NodePath.join(root, "T3 Code.AppImage");
+      writeExecutable(appImage, "#!/bin/sh\necho SHOULD_NOT_MOUNT >&2\nexit 99\n");
+      const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+
+      const holder = NodeChildProcess.spawn(exePath, ["-c", "read line"], {
+        env: { PATH: process.env.PATH, APPIMAGE: appImage },
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      try {
+        NodeFS.mkdirSync(NodePath.join(root, "home", "userdata"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(root, "home", "userdata", "server-runtime.json"),
+          JSON.stringify({ version: 1, pid: holder.pid }),
+        );
+        const result = run(shim, ["--version"]);
+        expect(result.status).toBe(7);
+        expect(result.stdout).toContain(`reused appimage=${appImage} args=--version`);
+        expect(result.stderr).not.toContain("SHOULD_NOT_MOUNT");
+      } finally {
+        holder.stdin.end();
+      }
+    },
+  );
+
   // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
   // leaves both ignoring it on top of the TERM the shim ignores.
   it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
